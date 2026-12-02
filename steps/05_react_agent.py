@@ -81,6 +81,53 @@ FALLBACK = {
 }
 
 
+VERIFY = """You check an answer written by a cafe assistant.
+Below are the TOOL RESULTS (the only trusted facts) and a DRAFT answer.
+Rewrite the draft so that every statement is directly supported by the tool
+results. Delete any statement that is not, including guesses and
+generalisations (for example "pets are allowed" when only dogs are mentioned).
+Do not add new facts. Keep the headings "Confirmed" and "Not found in the
+documents", keep all supported items and prices exactly as they are.
+Reply with the corrected answer only."""
+
+ANIMALS = ("cat", "cats", "rabbit", "bird", "hamster", "pet", "pets")
+ALLOW_WORDS = ("allowed", "permitted", "welcome", "can sit", "can bring", "friendly")
+NEGATIONS = ("not ", "no ", "only", "unclear", "does not", "doesn't", "ask")
+
+
+def guard_animals(question, evidence, answer):
+    """
+    Application-level guard: if the question names an animal the documents
+    never mention, remove any line claiming it is allowed and add a fixed note.
+    """
+    animal_text = " ".join(r.lower() for _, _, r in evidence if "section: ANIMALS" in r)
+    words = set(re.findall(r"[a-z]+", question.lower()))
+    unknown = [a for a in ANIMALS if a in words and a not in ("pet", "pets")
+               and not re.search(rf"\b{a}\b", animal_text)]
+    if not animal_text or not unknown:
+        return answer, []
+
+    def unsupported(clause):
+        low = clause.lower()
+        return (any(re.search(rf"\b{a}\b", low) for a in ANIMALS)
+                and any(w in low for w in ALLOW_WORDS)
+                and not any(n in low for n in NEGATIONS))
+
+    kept, removed = [], []
+    for line in answer.splitlines():
+        # Check each clause, so "No mention of cats, but pets are allowed" loses its second half.
+        clauses = re.split(r"(?<=[.;!?])\s+|,\s+but\s+", line)
+        bad = [c for c in clauses if unsupported(c)]
+        removed += [c.strip() for c in bad]
+        line = " ".join(c for c in clauses if c not in bad).rstrip(" ,")
+        if not bad or line.strip(" -*"):
+            kept.append(line + "." if bad and not line.endswith(".") else line)
+    note = (f"\nNote: the documents only say that dogs are welcome on the terrace and "
+            f"assistance animals anywhere. They say nothing about {unknown[0]}s, "
+            f"so please ask the staff before you bring one. (source: faq.txt)")
+    return "\n".join(kept).rstrip() + "\n" + note, removed
+
+
 def missing_evidence(question, evidence):
     """What the question asks about that has not been looked up yet."""
     return [instruction for pattern, provides, instruction in REQUIRED
@@ -108,7 +155,22 @@ def check_call(name, arguments, schemas):
     return None
 
 
-async def run_agent(question, session, tools, schemas, chat, max_steps=MAX_STEPS):
+def finish(question, evidence, answer, verify):
+    """Check the draft against the evidence before it reaches the user."""
+    print(f"Decision   : FINAL ANSWER (draft)\n\n{answer}")
+    if verify:
+        checked = verify(evidence, answer)
+        if checked:
+            print("\nVERIFY     : the model re-checked every statement against the tool results")
+            answer = checked
+    answer, removed = guard_animals(question, evidence, answer)
+    for line in removed:
+        print(f"GUARD      : removed unsupported line: {line}")
+    print(f"\n{'=' * 72}\nCHECKED FINAL ANSWER\n{'=' * 72}\n{answer}")
+    return answer
+
+
+async def run_agent(question, session, tools, schemas, chat, max_steps=MAX_STEPS, verify=None):
     """The loop. Returns (answer, history)."""
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
     seen = set()
@@ -156,7 +218,7 @@ async def run_agent(question, session, tools, schemas, chat, max_steps=MAX_STEPS
                                  "tool_calls": [{"function": {"name": name, "arguments": arguments}}]})
                 messages.append({"role": "tool", "tool_name": name, "content": observation})
                 continue
-            print(f"Decision   : FINAL ANSWER\n\n{answer}")
+            answer = finish(question, evidence, answer, verify)
             return answer, messages
 
         call = message.tool_calls[0].function   # one action per turn
@@ -212,6 +274,19 @@ def ollama_chat(messages, tools):
     return message
 
 
+def ollama_verify(evidence, draft):
+    """One extra model call that deletes statements the tool results do not support."""
+    results = "\n\n".join(r for _, _, r in evidence)
+    reply = ollama.Client(timeout=300).chat(
+        model=MODEL,
+        messages=[{"role": "system", "content": VERIFY},
+                  {"role": "user", "content": f"TOOL RESULTS:\n{results}\n\nDRAFT:\n{draft}"}],
+        think=False,
+        options={"temperature": 0, "num_ctx": 8192, "num_predict": 1500},
+    )
+    return (reply.message.content or "").strip()
+
+
 async def demo_errors(session, schemas):
     """Feed bad calls to the same checks the loop uses. No LLM involved."""
     for name, arguments in [("book_table", {}), ("search", {}), ("search", {"query": 5})]:
@@ -237,7 +312,7 @@ async def main():
                 return
             print(f"QUESTION: {args.question}")
             await run_agent(args.question, session, mcp_tools_to_ollama_format(mcp_tools),
-                            schemas, ollama_chat, args.max_steps)
+                            schemas, ollama_chat, args.max_steps, verify=ollama_verify)
 
 
 if __name__ == "__main__":

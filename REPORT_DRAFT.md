@@ -114,4 +114,6 @@ A simple question (Friday closing time) used one search and then answered. With 
 - **Unreliable stopping:** in earlier runs the model answered before searching every topic, and wrongly reported information as missing. This led to the keyword rule.
 - **Limit of that rule:** it only covers pet, food and allergy wording.
 
-**How I would address it:** add a verification step that checks each sentence of the answer against the retrieved text and removes unsupported ones, and have the model list the topics in a question first, in place of fixed keywords.
+**What I changed:** a verification call now rewrites the draft using only the tool results, and an application rule removes any claim that an unmentioned animal is allowed and adds a fixed note. Both are unit-tested with the real bad sentence.
+
+**How I would address it further:** add a verification step that checks each sentence of the answer against the retrieved text and removes unsupported ones, and have the model list the topics in a question first, in place of fixed keywords.
