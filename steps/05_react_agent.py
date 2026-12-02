@@ -73,6 +73,14 @@ REQUIRED = [
 ]
 
 
+# The same lookups as calls, used when the model ignores the request.
+FALLBACK = {
+    REQUIRED[0][2]: ("search", {"query": "pets and animals"}),
+    REQUIRED[1][2]: ("get_document", {"name": "menu_food.txt"}),
+    REQUIRED[2][2]: ("get_document", {"name": "allergens.txt"}),
+}
+
+
 def missing_evidence(question, evidence):
     """What the question asks about that has not been looked up yet."""
     return [instruction for pattern, provides, instruction in REQUIRED
@@ -105,6 +113,7 @@ async def run_agent(question, session, tools, schemas, chat, max_steps=MAX_STEPS
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
     seen = set()
     evidence = []
+    asked = set()
 
     for step in range(1, max_steps + 1):
         print("\n" + "-" * 72 + f"\nITERATION {step} of {max_steps}")
@@ -126,10 +135,26 @@ async def run_agent(question, session, tools, schemas, chat, max_steps=MAX_STEPS
                 print("Decision   : tried to answer without evidence, sent back")
                 continue
             missing = missing_evidence(question, evidence)
-            if missing:
+            if missing and missing[0] not in asked:
+                asked.add(missing[0])
+                messages.append({"role": "assistant", "content": answer})
                 messages.append({"role": "user", "content":
                                  f"Not enough evidence yet. Next, {missing[0]}."})
                 print(f"Decision   : answered too early, sent back to {missing[0]}")
+                continue
+            if missing:
+                # Asked once already and ignored: the application does the lookup.
+                name, arguments = FALLBACK[missing[0]]
+                print(f"Decision   : model ignored the request, application calls '{name}'")
+                print(f"Arguments  : {arguments}")
+                result = await session.call_tool(name, arguments)
+                observation = "\n".join(c.text for c in result.content if hasattr(c, "text"))
+                evidence.append((name, arguments, observation))
+                seen.add((name, json.dumps(arguments, sort_keys=True)))
+                print(f"Observation: {len(observation)} characters added to the history")
+                messages.append({"role": "assistant", "content": "",
+                                 "tool_calls": [{"function": {"name": name, "arguments": arguments}}]})
+                messages.append({"role": "tool", "tool_name": name, "content": observation})
                 continue
             print(f"Decision   : FINAL ANSWER\n\n{answer}")
             return answer, messages

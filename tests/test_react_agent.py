@@ -89,3 +89,10 @@ def test_challenge_needs_pets_food_and_allergies():
                 ("get_document", {"name": "allergens.txt"}, "...")]
     assert agent.missing_evidence(agent.CHALLENGE, evidence) == []
     assert agent.missing_evidence("What time do you close on Friday?", []) == []
+
+
+async def test_ignored_request_is_looked_up_by_the_application():
+    session = Session()
+    queue = iter([call("search", query="food"), say("early"), say("still early"), say("ok")])
+    answer, _ = await agent.run_agent("What food is there?", session, [], SCHEMAS, lambda m, t: next(queue))
+    assert answer == "ok" and session.calls[-1] == {"name": "menu_food.txt"}
