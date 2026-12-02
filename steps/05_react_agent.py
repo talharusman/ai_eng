@@ -86,7 +86,8 @@ Below are the TOOL RESULTS (the only trusted facts) and a DRAFT answer.
 Rewrite the draft so that every statement is directly supported by the tool
 results. Delete any statement that is not, including guesses and
 generalisations (for example "pets are allowed" when only dogs are mentioned).
-Do not add new facts. Keep the headings "Confirmed" and "Not found in the
+You may only DELETE or shorten statements. Never add a new statement, line or
+fact, even a true one. Keep the headings "Confirmed" and "Not found in the
 documents", keep all supported items and prices exactly as they are.
 Reply with the corrected answer only."""
 
@@ -155,14 +156,22 @@ def check_call(name, arguments, schemas):
     return None
 
 
+def count_lines(text):
+    """Number of non-empty lines, used to see whether the checker added anything."""
+    return sum(1 for line in text.splitlines() if line.strip())
+
+
 def finish(question, evidence, answer, verify):
     """Check the draft against the evidence before it reaches the user."""
     print(f"Decision   : FINAL ANSWER (draft)\n\n{answer}")
     if verify:
         checked = verify(evidence, answer)
-        if checked:
+        # The checker may only remove things. If it added lines, the program keeps the draft.
+        if checked and count_lines(checked) <= count_lines(answer):
             print("\nVERIFY     : the model re-checked every statement against the tool results")
             answer = checked
+        elif checked:
+            print("\nVERIFY     : the checker added new lines, so the program kept the draft")
     answer, removed = guard_animals(question, evidence, answer)
     for line in removed:
         print(f"GUARD      : removed unsupported line: {line}")

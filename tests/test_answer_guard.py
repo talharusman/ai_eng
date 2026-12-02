@@ -37,3 +37,11 @@ async def test_verify_step_replaces_the_draft():
         "q", Session(), [], SCHEMAS, lambda m, t: next(queue),
         verify=lambda evidence, draft: "checked answer")
     assert answer == "checked answer"
+
+
+async def test_checker_that_adds_lines_is_ignored():
+    queue = iter([call("search", query="a"), say("Closes at 22:00.")])
+    answer, _ = await agent.run_agent(
+        "q", Session(), [], SCHEMAS, lambda m, t: next(queue),
+        verify=lambda evidence, draft: "Closes at 22:00.\nThe roaster was bought in 2018.")
+    assert answer == "Closes at 22:00."
