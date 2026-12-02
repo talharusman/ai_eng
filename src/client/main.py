@@ -10,6 +10,7 @@ Usage:
 
 import json
 import os
+import sys
 import asyncio
 import subprocess
 from mcp import ClientSession, StdioServerParameters
@@ -125,8 +126,8 @@ async def run_client():
     # How to start the server. uv sync installs this project as editable,
     # so PYTHONPATH is not needed.
     server_params = StdioServerParameters(
-        command="uv",
-        args=["run", "python", "-m", "server.main"],
+        command=sys.executable,
+        args=["-m", "server.main"],
         env=dict(os.environ),
     )
 

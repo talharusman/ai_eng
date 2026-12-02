@@ -10,6 +10,7 @@ They test the whole flow:
 """
 
 import os
+import sys
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
@@ -25,8 +26,8 @@ class TestIntegration:
     def server_params(self):
         """Startup parameters for the MCP server"""
         return StdioServerParameters(
-            command="uv",
-            args=["run", "python", "-m", "server.main"],
+            command=sys.executable,
+            args=["-m", "server.main"],
             env=dict(os.environ),
         )
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 # uv sync installs the project in editable mode, so server / client can be
 # imported directly without touching sys.path.
-from server.indexer import index_documents
+from server.indexer import index_documents, index_sections
 from server.config import CONFIG
 
 
@@ -37,6 +37,7 @@ def setup_test_database():
     # Build the index
     if documents_path.exists():
         print(f"\nInitializing test DB: building the index from {documents_path}")
+        index_sections(documents_path, chroma_path)
         index_documents(
             documents_path=documents_path,
             chroma_path=chroma_path,

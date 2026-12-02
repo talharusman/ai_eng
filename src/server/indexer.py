@@ -104,8 +104,59 @@ def index_documents(
     return len(files)
 
 
+def split_sections(filename: str, text: str) -> list[dict]:
+    """
+    Cut one file at its ALL CAPS headings.
+
+    Each piece keeps the file title and its heading, so it still makes sense
+    when it is read on its own.
+    """
+    lines = text.strip().splitlines()
+    title, heading, body, sections = lines[0].strip(), None, [], []
+
+    def close():
+        content = "\n".join(body).strip()
+        if heading and content:
+            sections.append({
+                "id": f"{filename}#{len(sections)}",
+                "text": f"{title}\n{heading}\n{content}",
+                "metadata": {"source": filename, "section": heading},
+            })
+
+    for line in lines[1:]:
+        stripped = line.strip()
+        if stripped and stripped == stripped.upper() and any(c.isalpha() for c in stripped):
+            close()
+            heading, body = stripped, []
+        else:
+            body.append(line)
+    close()
+    return sections
+
+
+def index_sections(documents_path: Path, chroma_path: Path) -> int:
+    """Build the 'sections' collection: one entry per heading."""
+    client = chromadb.PersistentClient(path=str(chroma_path))
+    if "sections" in [c.name for c in client.list_collections()]:
+        client.delete_collection("sections")
+    collection = client.create_collection("sections", embedding_function=EMBEDDING_FUNCTION)
+
+    sections = []
+    for f in load_text_files(documents_path):
+        sections += split_sections(f["filename"], f["content"])
+
+    collection.add(
+        ids=[s["id"] for s in sections],
+        documents=[E5_DOCUMENT_PREFIX + s["text"] for s in sections],
+        metadatas=[s["metadata"] for s in sections],
+    )
+    print(f"=== Done: {len(sections)} sections indexed ===")
+    return len(sections)
+
+
 def main() -> None:
     """Entry point for the rag-index command."""
+    index_sections(CONFIG["documents_path"], CONFIG["chroma_path"])
     index_documents(
         documents_path=CONFIG["documents_path"],
         chroma_path=CONFIG["chroma_path"],

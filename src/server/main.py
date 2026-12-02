@@ -41,6 +41,16 @@ E5_DOCUMENT_PREFIX = "passage: "
 
 # Connected on the first search rather than at import time.
 _collection = None
+_sections = None
+
+
+def get_sections():
+    """The section-level collection that search() uses."""
+    global _sections
+    if _sections is None:
+        client = chromadb.PersistentClient(path=str(CONFIG["chroma_path"]))
+        _sections = client.get_collection("sections", embedding_function=EMBEDDING_FUNCTION)
+    return _sections
 
 
 def get_collection():
@@ -57,7 +67,7 @@ def get_collection():
 
 
 @mcp.tool()
-def search(query: str, top_k: int = 5) -> str:
+def search(query: str, top_k: int = 4) -> str:
     """
     Search the documents of a cafe called The Wandering Kettle.
 
@@ -67,7 +77,7 @@ def search(query: str, top_k: int = 5) -> str:
 
     Args:
         query: What to search for, e.g. "opening hours" or "can I bring a dog"
-        top_k: How many results to return (default: 5)
+        top_k: How many results to return (default: 4)
 
     Returns:
         The matching passages, with the source file name and distance score.
@@ -77,10 +87,10 @@ def search(query: str, top_k: int = 5) -> str:
     debug_log(f"search() called with query='{query}', top_k={top_k}")
 
     print("embedding the query...", file=sys.stderr)
-    collection = get_collection()
+    collection = get_sections()
     results = collection.query(
         query_texts=[f"{E5_QUERY_PREFIX}{query}"],
-        n_results=top_k,
+        n_results=max(1, min(top_k, 10)),
     )
 
     # ChromaDB nests one list per query around one list per result. Only one
@@ -105,8 +115,9 @@ def search(query: str, top_k: int = 5) -> str:
     for i, (doc, meta, dist) in enumerate(zip(documents, metadatas, distances)):
         source = meta.get("source", "unknown")
         # Smaller distance means closer. ChromaDB defaults to cosine distance.
-        output_lines.append(f"[{i+1}] source: {source} (distance: {dist:.2f})")
-        output_lines.append(doc)
+        section = meta.get("section", "")
+        output_lines.append(f"[{i+1}] source: {source}, section: {section} (distance: {dist:.2f})")
+        output_lines.append(doc.removeprefix(E5_DOCUMENT_PREFIX))
         output_lines.append("")
 
     if not output_lines:

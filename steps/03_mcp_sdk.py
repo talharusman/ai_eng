@@ -16,6 +16,7 @@ What is left is three calls:
 
 import asyncio
 import os
+import sys
 import subprocess
 
 from mcp import ClientSession, StdioServerParameters
@@ -24,8 +25,8 @@ from mcp.client.stdio import stdio_client
 
 # How to start the server. The SDK spawns it for us.
 SERVER = StdioServerParameters(
-    command="uv",
-    args=["run", "python", "-m", "server.main"],
+    command=sys.executable,
+    args=["-m", "server.main"],
     env=dict(os.environ),
 )
 
@@ -75,6 +76,14 @@ async def main() -> None:
             print(f"    content  : {len(result.content)} block(s), type {result.content[0].type}")
             print(f"    text     : {len(text)} characters")
             print(f"    first    : {text.splitlines()[0]}")
+
+            print("\n[4] a second tool: list_documents")
+            listed = await session.call_tool("list_documents", {})
+            print(listed.content[0].text)
+
+            print("\n[5] a third tool: get_document, with a name that does not exist")
+            missing = await session.call_tool("get_document", {"name": "nope.txt"})
+            print(f"    {missing.content[0].text}")
 
     # Leaving the two async with blocks closes the connection and stops the
     # server. There is nothing to shut down by hand.

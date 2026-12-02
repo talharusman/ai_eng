@@ -1,125 +1,90 @@
 """
-Step 4: RAG
+Step 4: RAG with several questions and a guard against invented answers
 
-The LLM arrives here. Everything before this was the retrieval half; this
-adds the model that reads what came back and writes the answer.
+    python steps/04_rag.py                      the built-in questions
+    python steps/04_rag.py "your question"      one question of your own
 
-    uv run python steps/04_rag.py
-
-Ollama is called twice, and the two calls want different things:
-
-    1. question + tool definitions  ->  "call search with these arguments"
-    2. question + search results     ->  the answer
-
-The LLM never runs anything. It asks for a tool, and this script makes the
-call over MCP.
+question -> LLM picks a tool -> this script calls it over MCP
+         -> retrieved text -> LLM writes the answer
 """
 
 import asyncio
 import os
 import subprocess
+import sys
 
 import ollama
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:1.7b")
+from client.main import mcp_tools_to_ollama_format
 
-SERVER = StdioServerParameters(
-    command="uv",
-    args=["run", "python", "-m", "server.main"],
-    env=dict(os.environ),
+MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
+SERVER = StdioServerParameters(command=sys.executable, args=["-m", "server.main"], env=dict(os.environ))
+
+QUESTIONS = [
+    "What time do you close on Friday?",
+    "How much is a cafe latte?",
+    "Can I bring my dog?",
+    "Is there wifi, and how do I get the password?",
+    "Which food contains no dairy?",
+    "Do you have live music on Sundays?",   # not in the documents
+]
+
+GUARD = (
+    "You answer questions for a cafe called The Wandering Kettle. "
+    "Use only the reference text. If the reference does not contain the answer, "
+    "say that the information is not available in the cafe documents and suggest "
+    "asking the staff. Never guess a price, rule or menu item."
 )
 
-QUESTION = "Can I bring my dog to the cafe?"
+
+async def answer(session, tools, question):
+    print("\n" + "=" * 72 + f"\nQUESTION: {question}")
+
+    decision = ollama.chat(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": "Use the search tool to look up any question about the cafe."},
+            {"role": "user", "content": question},
+        ],
+        tools=tools,
+    )
+    calls = decision.message.tool_calls
+    if calls:
+        name, arguments = calls[0].function.name, dict(calls[0].function.arguments)
+        print(f"1. LLM decision : call {name}({arguments})")
+    else:
+        # Do not let an answer through without evidence.
+        name, arguments = "search", {"query": question}
+        print("1. LLM decision : no tool call, so the application searches anyway")
+
+    result = await session.call_tool(name, arguments)
+    context = result.content[0].text if result.content else ""
+    sources = [line for line in context.splitlines() if "source:" in line]
+    print("2. MCP tools/call returned:")
+    for line in sources[:4] or [context[:200]]:
+        print(f"     {line}")
+
+    reply = ollama.chat(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": GUARD},
+            {"role": "user", "content": f"[Reference]\n{context}\n\n[Question]\n{question}"},
+        ],
+        think=False,
+    )
+    print(f"3. ANSWER       : {reply.message.content.strip()}")
 
 
-def to_ollama_format(tools: list) -> list[dict]:
-    """Repack the MCP tool definitions into the shape Ollama expects."""
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": tool.input_schema,
-            },
-        }
-        for tool in tools
-    ]
-
-
-async def main() -> None:
-    print("=" * 72)
-    print("Step 4: RAG")
-    print("=" * 72)
-    print(f"\nQuestion: {QUESTION}")
-
+async def main():
+    questions = sys.argv[1:] or QUESTIONS
     async with stdio_client(SERVER, errlog=subprocess.DEVNULL) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-
-            # =================================================================
-            # [1] Ask the server what it offers, and repack it for Ollama
-            # =================================================================
-            tools = (await session.list_tools()).tools
-            ollama_tools = to_ollama_format(tools)
-            print(f"\n[1] tools from the server: {[t.name for t in tools]}")
-
-            # =================================================================
-            # [2] First call: hand the question and the tools to the LLM
-            #
-            # What comes back is a request to call a tool, not a result.
-            # =================================================================
-            print("\n[2] asking the LLM what to do")
-            # Thinking is left on. qwen3:1.7b picks the tool far more reliably
-            # when it is allowed to reason first.
-            decision = ollama.chat(
-                model=MODEL,
-                messages=[{"role": "user", "content": QUESTION}],
-                tools=ollama_tools,
-            )
-
-            # ollama returns objects, not dicts. message.tool_calls is None
-            # when the model chose to answer instead of calling anything.
-            calls = decision.message.tool_calls
-            if not calls:
-                print("    the LLM answered without the tool:")
-                print(f"    {decision.message.content}")
-                return
-
-            name = calls[0].function.name
-            arguments = calls[0].function.arguments
-            print(f"    it asked for: {name}({arguments})")
-
-            # =================================================================
-            # [3] Run the tool over MCP
-            # =================================================================
-            print("\n[3] calling the tool through the MCP server")
-            result = await session.call_tool(name, arguments)
-            passages = result.content[0].text
-            print(f"    got {len(passages)} characters back")
-
-            # =================================================================
-            # [4] Second call: hand the question and the passages to the LLM
-            # =================================================================
-            print("\n[4] asking the LLM to answer from them")
-            prompt = (
-                "Answer the question using only the reference material below.\n\n"
-                f"[Reference]\n{passages}\n\n"
-                f"[Question]\n{QUESTION}\n\n"
-                "[Answer]"
-            )
-            answer = ollama.chat(
-                model=MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                think=False,
-            )
-
-    print("\n" + "=" * 72)
-    print("Answer")
-    print("=" * 72)
-    print(answer.message.content.strip())
+            tools = mcp_tools_to_ollama_format((await session.list_tools()).tools)
+            for question in questions:
+                await answer(session, tools, question)
 
 
 if __name__ == "__main__":

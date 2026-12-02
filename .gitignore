@@ -79,3 +79,7 @@ htmlcov/
 _site/
 .jekyll-cache/
 .jekyll-metadata
+
+chroma_db/
+.venv/
+__pycache__/

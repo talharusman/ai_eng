@@ -87,11 +87,11 @@ def main() -> None:
     # readable.
     # -------------------------------------------------------------------------
     print("\n[1] Start the MCP server as a child process")
-    explain("command: uv run python -m server.main")
+    explain("command: python -m server.main")
     explain("it loads the embedding model first, so this takes a moment")
 
     proc = subprocess.Popen(
-        ["uv", "run", "python", "-m", "server.main"],
+        [sys.executable, "-m", "server.main"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,   # the server's log, separate from the wire
