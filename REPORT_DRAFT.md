@@ -74,7 +74,7 @@ Sequence: user question -> LLM chooses a tool -> application calls it through MC
 
 | Question | Answer | Correct |
 |---|---|---|
-| Closing time on Friday | 22:00, last order 21:45 | Yes |
+| Closing time on Friday | 22:00 | Yes |
 | Cafe latte price | $4.20 | Yes |
 | Can I bring my dog? | Yes, on the terrace, not inside | Yes |
 | Wifi and password | kettle-guest, password on the coaster | Yes |
@@ -89,20 +89,20 @@ The system prompt tells the model to use only the retrieved text and to say when
 
 A one-shot call uses one tool and then answers. The ReAct loop lets the model look at each result and choose again. **Reason:** the model's reply with a tool choice. **Act:** the application calls the MCP tool. **Observe:** the result is added to the message history.
 
-**Safeguards:** limit of 10 iterations; checks for unknown tools and bad arguments; tool errors returned to the model; repeated calls not run again; length and time limits on model replies. For pet, food and allergy questions, a keyword rule rejects a final answer until the matching information has been looked up. If the model ignores that request once, the application does the lookup itself.
+**Safeguards:** limit of 10 iterations; checks for unknown tools and bad arguments; tool errors returned to the model; repeated calls not run again; length and time limits on model replies. For pet, food and allergy questions, a keyword rule rejects a final answer until the matching information has been looked up. If the model ignores that request once, the application does the lookup itself. Before the answer is shown, a second model call checks it against the tool results (its output is rejected if it adds lines), and a program rule removes claims that an unmentioned animal is allowed.
 
 **Trace of the challenge request**
 
 | Step | Decision | Arguments | Result and next decision |
 |---|---|---|---|
 | 1 | search | "seating" | No cat information; search food |
-| 2 | search | "food" | Menu sections; read allergens |
+| 2 | search | "food" | Mostly allergy sections; read the allergen file |
 | 3 | get_document | allergens.txt | All allergy notes; tried to answer |
 | 4 | rejected by application | | Told to search pets |
 | 5 | search | "pets and animals" | Found the ANIMALS section; tried to answer |
 | 6 | rejected by application | | Told to read the food menu |
 | 7 | get_document | menu_food.txt | Full menu with prices |
-| 8 | final answer | | Confirmed and missing information listed |
+| 8 | draft, then check | | Unsupported pet sentence removed; confirmed and missing information listed |
 
 A simple question (Friday closing time) used one search and then answered. With a limit of 1 step the agent stopped safely.
 
@@ -110,10 +110,12 @@ A simple question (Friday closing time) used one search and then answered. With 
 
 ## 6. Observations and limitation
 
-- **Unsupported statement:** the final answer said "pets are generally permitted outdoors". The documents only say that dogs are welcome on the terrace and assistance animals anywhere. Nothing is said about cats. The retrieval was correct; the model over-generalised.
+- **Unsupported statement:** the draft answer said "pets are generally permitted outdoors". The documents only say that dogs are welcome on the terrace and assistance animals anywhere. Nothing is said about cats. The retrieval was correct; the model over-generalised.
 - **Unreliable stopping:** in earlier runs the model answered before searching every topic, and wrongly reported information as missing. This led to the keyword rule.
 - **Limit of that rule:** it only covers pet, food and allergy wording.
 
 **What I changed:** a verification call now rewrites the draft using only the tool results, and an application rule removes any claim that an unmentioned animal is allowed and adds a fixed note. Both are unit-tested with the real bad sentence.
 
-**How I would address it further:** add a verification step that checks each sentence of the answer against the retrieved text and removes unsupported ones, and have the model list the topics in a question first, in place of fixed keywords.
+**Result:** in the final run the checked answer no longer contained the pet sentence. In an earlier run the checker itself added unrelated facts to a simple answer, so the program now rejects output with more lines than the draft.
+
+**Remaining limits and next step:** the checker is the same small model and the line count cannot catch a fact changed inside a line. I would check each claim against a quoted source sentence, and have the model list the topics in a question first, in place of fixed keywords.

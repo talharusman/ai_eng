@@ -119,6 +119,9 @@ def guard_animals(question, evidence, answer):
         # Check each clause, so "No mention of cats, but pets are allowed" loses its second half.
         clauses = re.split(r"(?<=[.;!?])\s+|,\s+but\s+", line)
         bad = [c for c in clauses if unsupported(c)]
+        if not bad:
+            kept.append(line)           # leave other lines exactly as written
+            continue
         removed += [c.strip() for c in bad]
         line = " ".join(c for c in clauses if c not in bad).rstrip(" ,")
         if not bad or line.strip(" -*"):
